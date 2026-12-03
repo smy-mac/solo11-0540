@@ -1,0 +1,89 @@
+{
+  "seed": {
+    "scene": "acid",
+    "mode": "run",
+    "T": 2,
+    "V": 2,
+    "x": "3/4",
+    "batches": [
+      {
+        "id": "甲",
+        "kg": 4,
+        "s": 1,
+        "f": 1
+      },
+      {
+        "id": "乙",
+        "kg": 4,
+        "s": "1/2",
+        "f": "1/2"
+      },
+      {
+        "id": "丙",
+        "kg": 4,
+        "s": 1,
+        "f": 0
+      }
+    ]
+  },
+  "requests": [
+    {
+      "scene": "acid",
+      "tick": 1,
+      "key": "key-1",
+      "operation_id": "op-1",
+      "expected_version": 0,
+      "feed": [
+        {
+          "batch": "甲",
+          "kg": 4
+        },
+        {
+          "batch": "乙",
+          "kg": 4
+        }
+      ]
+    },
+    {
+      "scene": "acid",
+      "tick": 2,
+      "key": "key-2",
+      "operation_id": "op-2",
+      "expected_version": 1,
+      "feed": [
+        {
+          "batch": "丙",
+          "kg": 4
+        }
+      ]
+    },
+    {
+      "scene": "acid",
+      "tick": 3,
+      "key": "key-3",
+      "operation_id": "op-3",
+      "expected_version": 2,
+      "feed": [
+        {
+          "batch": "丙",
+          "kg": 4
+        }
+      ]
+    },
+    {
+      "scene": "acid",
+      "tick": 4,
+      "key": "key-4",
+      "operation_id": "op-4",
+      "expected_version": 3,
+      "feed": [
+        {
+          "batch": "丙",
+          "kg": 4
+        }
+      ],
+      "replace_filter": 1,
+      "replace_dryer": 1
+    }
+  ]
+}

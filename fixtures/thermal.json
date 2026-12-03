@@ -1,0 +1,61 @@
+{
+  "seed": {
+    "scene": "thermal",
+    "mode": "run",
+    "S": 8,
+    "T": 1,
+    "V": 2,
+    "x": "3/4",
+    "aux_stock": 6,
+    "batches": [
+      {
+        "id": "丙",
+        "kg": 4,
+        "s": 1,
+        "f": 0
+      }
+    ]
+  },
+  "requests": [
+    {
+      "scene": "thermal",
+      "tick": 1,
+      "key": "key-1",
+      "operation_id": "op-1",
+      "expected_version": 0,
+      "operation": "trip"
+    },
+    {
+      "scene": "thermal",
+      "tick": 2,
+      "key": "key-2",
+      "operation_id": "op-2",
+      "expected_version": 1,
+      "operation": "reset",
+      "fault_generation": 1
+    },
+    {
+      "scene": "thermal",
+      "tick": 3,
+      "key": "key-3",
+      "operation_id": "op-3",
+      "expected_version": 2,
+      "aux": 6
+    },
+    {
+      "scene": "thermal",
+      "tick": 4,
+      "key": "key-4",
+      "operation_id": "op-4",
+      "expected_version": 3,
+      "feed": [
+        {
+          "batch": "丙",
+          "kg": 4
+        }
+      ],
+      "replace_filter": 1,
+      "replace_dryer": 1
+    }
+  ]
+}

@@ -1,0 +1,27 @@
+{
+  "seed": {
+    "scene": "thermal-control",
+    "mode": "run",
+    "S": 8,
+    "T": 1,
+    "V": 2,
+    "x": "3/4",
+    "aux_stock": 6
+  },
+  "requests": [
+    {
+      "scene": "thermal-control",
+      "tick": 1,
+      "key": "key-1",
+      "operation_id": "op-1",
+      "expected_version": 0
+    },
+    {
+      "scene": "thermal-control",
+      "tick": 2,
+      "key": "key-2",
+      "operation_id": "op-2",
+      "expected_version": 1
+    }
+  ]
+}

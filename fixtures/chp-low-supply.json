@@ -1,0 +1,22 @@
+{
+  "seed": {
+    "scene": "chp-low-supply",
+    "mode": "chp",
+    "T": 1
+  },
+  "requests": [
+    {
+      "scene": "chp-low-supply",
+      "tick": 1,
+      "key": "key-1",
+      "operation_id": "op-1",
+      "expected_version": 0,
+      "fuel": {
+        "id": "fuel-1",
+        "B": "3/4",
+        "x": "1/2"
+      },
+      "demand": 1
+    }
+  ]
+}

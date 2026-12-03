@@ -1,0 +1,25 @@
+{
+  "seed": {
+    "scene": "gas-failure",
+    "mode": "gas",
+    "J": 7,
+    "V": 2,
+    "x": "3/4"
+  },
+  "requests": [
+    {
+      "scene": "gas-failure",
+      "tick": 1,
+      "key": "key-1",
+      "operation_id": "op-1",
+      "expected_version": 0,
+      "raw": {
+        "id": "packet-1",
+        "M": 3,
+        "C": 1,
+        "sulfur": 4,
+        "moisture": 8
+      }
+    }
+  ]
+}

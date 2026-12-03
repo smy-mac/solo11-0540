@@ -1,0 +1,36 @@
+{
+  "seed": {
+    "scene": "reactor-normal",
+    "mode": "reactor",
+    "A": 3,
+    "T": 1,
+    "feed_state": "acid_locked",
+    "batches": [
+      {
+        "id": "丙",
+        "kg": 4,
+        "s": 1,
+        "f": 0
+      }
+    ]
+  },
+  "requests": [
+    {
+      "scene": "reactor-normal",
+      "tick": 1,
+      "key": "key-1",
+      "operation_id": "op-1",
+      "expected_version": 0,
+      "feed": [
+        {
+          "batch": "丙",
+          "kg": 4
+        }
+      ],
+      "heat": {
+        "id": "heat-1",
+        "mj": 6
+      }
+    }
+  ]
+}

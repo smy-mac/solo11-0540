@@ -1,0 +1,36 @@
+{
+  "seed": {
+    "scene": "reactor-failure",
+    "mode": "reactor",
+    "A": 0,
+    "T": 1,
+    "feed_state": "open",
+    "batches": [
+      {
+        "id": "丙",
+        "kg": 3,
+        "s": 1,
+        "f": 0
+      }
+    ]
+  },
+  "requests": [
+    {
+      "scene": "reactor-failure",
+      "tick": 1,
+      "key": "key-1",
+      "operation_id": "op-1",
+      "expected_version": 0,
+      "feed": [
+        {
+          "batch": "丙",
+          "kg": 4
+        }
+      ],
+      "heat": {
+        "id": "heat-1",
+        "mj": 6
+      }
+    }
+  ]
+}
