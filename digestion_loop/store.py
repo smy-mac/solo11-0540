@@ -140,6 +140,13 @@ class Store:
                     scene TEXT NOT NULL, tick INTEGER NOT NULL, kind TEXT NOT NULL,
                     data TEXT NOT NULL, PRIMARY KEY(scene,tick,kind),
                     FOREIGN KEY(scene,tick) REFERENCES event(scene,tick))''')
+            self.db.execute('''CREATE TABLE handoff (
+                scene TEXT PRIMARY KEY REFERENCES scenario(scene),
+                source_scene TEXT NOT NULL,
+                source_version INTEGER NOT NULL,
+                principle TEXT NOT NULL,
+                spec TEXT NOT NULL,
+                plan TEXT NOT NULL)''')
             self.db.execute(f'PRAGMA user_version={SCHEMA_VERSION}')
 
     def scenario(self, scene):
@@ -226,6 +233,8 @@ class Store:
                 raise Rejected('version_conflict')
             if tick != row['version'] + 1:
                 raise Rejected('tick_out_of_order')
+            from . import heat_handoff
+            heat_handoff.guard(self, command)
             self.db.execute('INSERT INTO event VALUES (?,?,?,?,?,NULL)',
                             (scene, tick, command['key'], command['operation_id'], canonical))
             before = self.materialized(scene, mode)

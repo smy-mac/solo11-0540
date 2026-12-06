@@ -4,7 +4,7 @@ import json
 import sqlite3
 import sys
 
-from . import audit, fixtures, inputs
+from . import audit, fixtures, heat_handoff, inputs
 from .store import Store
 
 
@@ -27,6 +27,24 @@ def parser():
         show = operations.add_parser('show')
         show.add_argument('scene')
         show.add_argument('--version', type=int)
+    handoff = actions.add_parser('handoff', help='issue/query heat-table handoffs')
+    handoff_actions = handoff.add_subparsers(dest='handoff_action', required=True)
+    issue = handoff_actions.add_parser('issue')
+    issue.add_argument('--source', required=True, help='sealed run source scene')
+    issue.add_argument('--through', type=int, required=True, help='prefix ticks 1..24')
+    issue.add_argument('--scene', required=True, help='named independent reactor scene')
+    issue.add_argument('--principle', choices=heat_handoff.PRINCIPLES,
+                       default=heat_handoff.DEFAULT_PRINCIPLE)
+    handoff_show = handoff_actions.add_parser('show')
+    handoff_show.add_argument('scene', nargs='?')
+    handoff_actions.add_parser('list')
+    request = handoff_actions.add_parser('request', help='write a reactor step request file')
+    request.add_argument('scene')
+    request.add_argument('tick', type=int)
+    request.add_argument('--mj', type=int)
+    request.add_argument('--key')
+    request.add_argument('--operation-id')
+    request.add_argument('--out', required=True)
     return root
 
 
@@ -51,6 +69,19 @@ def execute(args):
                 results = [audit.check(store, scene, args.version) for scene in scenes]
                 result = {'ok': all(row['ok'] for row in results), 'scenes': results}
             return (0 if result['ok'] else 4), result
+        if args.action == 'handoff':
+            if args.handoff_action == 'issue':
+                return 0, heat_handoff.issue(
+                    store, source_scene=args.source, through=args.through,
+                    target_scene=args.scene, principle=args.principle)
+            if args.handoff_action == 'request':
+                return 0, heat_handoff.write_tick_request(
+                    store, args.scene, args.tick, args.mj, args.key,
+                    args.operation_id, args.out)
+            if args.handoff_action == 'show':
+                return 0, (heat_handoff.view(store, args.scene)
+                           if args.scene else {'handoffs': heat_handoff.list_handoffs(store)})
+            return 0, {'handoffs': heat_handoff.list_handoffs(store)}
         if args.operation == 'step':
             return 0, store.step(args.action, inputs.read(args.file))
         return 0, store.show(args.action, args.scene, args.version)

@@ -100,4 +100,67 @@ flowchart LR
 
 三组联合练习可手算核对。例如 `acid` 首拍 `W=8,L=6,Q=6`、存量转化 4 U，下一拍酸量为 4，丙批仓存仍为 4 kg。`media` 首拍柜气从 8 泄到 6，再取 4，期末为 104 kPa。`thermal` 复位拍甲烷比为 `11/16`，燃料为 22 MJ，回热 11 MJ，末温 `5/6`。下一拍领辅助热前的机组回热为 `19/4` MJ，领用 6 MJ 后末温为 `13/8`。
 
+## 热表交接（run 联合账 → 独立 reactor 台）
+
+已封账的 `run` 联合演练可以签出一份热表交接，让只有整兆焦教学热表的独立 `reactor` 场景复做同一段演练。生产逻辑在 `digestion_loop/heat_handoff.py`，交接表、建议、实报和拒收都落在同一个 SQLite 账库；普通 `reactor` 演练与既有四种模式的账不受影响。
+
+### 签发条件
+
+`handoff issue` 从指定 `run` 场景选取**自期初起连续 1–24 拍**的前缀 `--through N`（源场景当前版本不得小于 N），逐拍读热分录 `heat_entry` 的实得 `G`（联合机组实烧回热加实领辅助热的精确分数），并冻结源账的拍初冷热裁决、逐拍投料请求与期初消化/批次库存。签发的整表读数 `x_1..x_N` 必须**同时**满足：
+
+1. 每拍 `x_t` 只能是 `G_t` 的下取整或上取整（`G_t` 为整数时只有该整数）；
+2. 任意已办前缀满足 `|Σ_{t≤k} x_t − Σ_{t≤k} G_t| < 1`（严格小于 1 MJ）；
+3. 整表合计等于源账合计四舍五入到整兆焦，恰好半兆焦向上；
+4. 把整数读数按 `K=6T`、`K1=min(12,max(0,K+x−6))` 逐拍接续结算，每拍拍初 `T≥1` 的冷热裁决与源账一致，且交接结束时的冷热档（第 N 拍末 `T≥1`）与源账一致。温态按每拍真实蓄热接续判定，不用累计供热反推。
+
+满足全部条件的序列不止一条时，按签发原则选一条稳定建议：`--principle deviation`（默认，贴近班报，最小化 Σ|x_t−G_t|，并列时取字典序最小）或 `--principle residual`（优先留热，最大化交接末罐内余热 K=6T，并列再比偏差与字典序）。签发结果的 `issued_plan` 给出 `readings` 与所依据的 `sum_abs_deviation_mj` 或 `residual_heat_mj/end_temperature`，`routes` 同时列出两种原则的首选。**无完整可行建议时命令以退出码 2 返回 `handoff_no_feasible_plan:table_conditions` 或 `...:thermal_adjudication`，且不创建独立场景。**
+
+### 命令流
+
+```sh
+work=$(mktemp -d); db="$work/shift.sqlite"
+python3 -B -m digestion_loop --db "$db" init
+# 装入内置核对账号的期初并取出四拍请求，逐拍跑完源联合账
+python3 -B -m digestion_loop --db "$db" fixture handoff-cold-turn > "$work/src.json"
+python3 -B - "$work" <<'PY'
+import json, pathlib, sys
+work = pathlib.Path(sys.argv[1])
+doc = json.loads((work / 'src.json').read_text(encoding='utf-8'))
+for i, request in enumerate(doc['requests'], 1):
+    (work / f'src-req-{i}.json').write_text(json.dumps(request, ensure_ascii=False),
+                                          encoding='utf-8')
+PY
+for t in 1 2 3 4; do
+  python3 -B -m digestion_loop --db "$db" run step --file "$work/src-req-$t.json" >/dev/null
+done
+# 签发具名独立 reactor 场景 bench-cold（默认 deviation 原则）
+python3 -B -m digestion_loop --db "$db" handoff issue \
+  --source handoff-cold-turn --through 4 --scene bench-cold
+# 生成某一拍的 reactor step 请求文件（默认用当前余下建议的表数，可 --mj 覆盖）
+python3 -B -m digestion_loop --db "$db" handoff request bench-cold 1 --out "$work/t1.json"
+python3 -B -m digestion_loop --db "$db" reactor step --file "$work/t1.json"
+# 任意时刻查询：建议、已实报读数、余下建议与完成度
+python3 -B -m digestion_loop --db "$db" handoff show bench-cold
+python3 -B -m digestion_loop --db "$db" handoff list
+```
+
+三个内置交接账号的源账都在 `fixtures/handoff-*.json`：上面的 `fixture` 方式会同时装入期初并返回请求；也可把其中的 `seed` 单独写入文件用 `init --file` 装入，再逐拍 `run step`。
+
+交接期间班组仍用 `reactor step --file` 报实际整表读数。`Store.step` 在写事务内先过交接闸门（`heat_handoff.guard`）：读数必须是该拍 `G` 的相邻整数、前缀累计差合格、投料与冻结请求一致，并且**从已实报累计表量和独立罐态出发仍存在能完成同一份交接的后缀**。接受则正常实记该拍（版本、罐存、批次账、各分录与回执一起提交），`handoff show` 的 `recommendation.pending` 随即给出余下建议；不满足时抛 `handoff_reading_not_adjacent`、`handoff_reading_not_integer`、`handoff_feed_mismatch` 或 `handoff_no_completion:table_conditions|thermal_adjudication:...`，整事务回滚——当拍版本、罐存、批次账和热表累计都留在原处，可用新键重报；交接未办完时，普通 `reactor step` 同样受闸门约束，不能跳拍。交接第 N 拍结清后 `status=complete`，第 N+1 拍起就是普通独立演练（例如示范的第五、六拍）。
+
+### 三个可手算核对的账号
+
+`handoff-cold-turn`（源 G 依次 `22/9, 73/9, 6, 0`）：逐拍总偏差最小的表 `3,8,6,0` 会让第二拍拍初恰为 T=1 而误作暖态；唯一同时满足冷热条件的交接是 **`2,9,6,0`**，第二拍按冷态产原气 2 Sm³、甲烷半。
+
+`handoff-two-routes`（源 G 为 `114/7, 468/49, 0, 156/49`，合计 29 MJ）：`deviation` 选 **`16,10,0,3`**（绝对偏差合计 `45/49`，四拍后独立 T=`1/2`）；`residual` 选 **`16,9,0,4`**（末 K=4、T=`2/3`）。办完第一拍 16 后重开账库，第二拍实报 9 会被照收并把第四拍余下建议改为 4（完整 `16,9,0,4`）；报 10 则第四拍仍为 3（`16,10,0,3`）。交接后第五拍给 8 MJ、第六拍不给热且不投料：前者第六拍拍初 T=`5/6` 为冷态、原气 2 Sm³（`x=1/2`），后者第五拍末 T=1、第六拍为暖态、原气 4 Sm³（`x=3/4`）。
+
+`handoff-reject`（源 G 为 `22/3, 242/21, 58/21, 58/21`，合计 24 MJ）：第一拍实收 7 后，第二拍报相邻整数 11 虽使累计差合格、用 `3,3` 能凑足 24 且复现四拍拍初冷热，但独立台交接末温停在 T=1（源账末 T=`58/63` 低于 1），闸门以 `handoff_no_completion:thermal_adjudication:table_completions=1` 拒收，版本停在 1；第二拍改报 12 即可接着结清（建议后缀 `2,3`，末温 `5/6`）。
+
+测试用标准库 `unittest` 覆盖上述账号的建议、实报、重开查询、拒收回滚、改报续办、交接退出后的原气结果、投料/批次/酸态复现、无解不开账、CLI 全流程与源回执可查：
+
+```sh
+python3 -B -m unittest tests.test_heat_handoff -v
+python3 -B -m unittest discover -s tests -v
+```
+
 后续可扩展方向为多罐分料、停留期分层队列、介质穿透曲线、冷凝液回收、联柜转供、机组部分负荷效率、外供热优先分配和分时电力兑现。

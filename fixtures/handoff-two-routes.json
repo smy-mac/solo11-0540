@@ -1,0 +1,46 @@
+{
+  "seed": {
+    "scene": "handoff-two-routes",
+    "mode": "run",
+    "S": 24,
+    "T": "7/4",
+    "V": 3,
+    "x": 1,
+    "aux_stock": 6
+  },
+  "requests": [
+    {
+      "scene": "handoff-two-routes",
+      "tick": 1,
+      "key": "key-1",
+      "operation_id": "op-1",
+      "expected_version": 0,
+      "demand": 3,
+      "aux": 6
+    },
+    {
+      "scene": "handoff-two-routes",
+      "tick": 2,
+      "key": "key-2",
+      "operation_id": "op-2",
+      "expected_version": 1,
+      "demand": 3
+    },
+    {
+      "scene": "handoff-two-routes",
+      "tick": 3,
+      "key": "key-3",
+      "operation_id": "op-3",
+      "expected_version": 2,
+      "demand": 0
+    },
+    {
+      "scene": "handoff-two-routes",
+      "tick": 4,
+      "key": "key-4",
+      "operation_id": "op-4",
+      "expected_version": 3,
+      "demand": 1
+    }
+  ]
+}
