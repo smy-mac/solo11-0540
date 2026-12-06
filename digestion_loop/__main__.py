@@ -21,6 +21,10 @@ def parser():
     inspection = actions.add_parser('audit')
     inspection.add_argument('scene', nargs='?')
     inspection.add_argument('--version', type=int)
+    inspection.add_argument('--batch', metavar='PLAN_FILE',
+                            help='batch joint audit plan JSON: '
+                                 '{"quota": N, "items": [{"scene": NAME, '
+                                 '"version": CUTOFF}]}')
     for mode in inputs.MODES:
         operations = actions.add_parser(mode).add_subparsers(dest='operation', required=True)
         operations.add_parser('step').add_argument('--file', required=True)
@@ -44,6 +48,10 @@ def execute(args):
         if args.action == 'demo':
             return 0, fixtures.demo(store)
         if args.action == 'audit':
+            if args.batch:
+                plan = inputs.read(args.batch)
+                result = audit.batch_check(store, plan)
+                return (4 if result['mismatch_count'] else 0), result
             if args.scene is not None:
                 result = audit.check(store, args.scene, args.version)
             else:

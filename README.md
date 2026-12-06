@@ -29,7 +29,7 @@ for fixture in reactor-normal reactor-failure gas-normal gas-failure chp-normal 
 done
 ```
 
-`fixture NAME` 装入期初并列出请求，`fixture NAME --show` 仅打印夹具内容。自建场景用 `init --file SEED.json`。`reactor`、`gas`、`chp`、`run` 都提供 `step --file REQUEST.json` 和 `show SCENE [--version N]`，分别对应四种固定场景模式。`show` 默认展示当前快照及该拍回执；版本 0 的回执为 `null`。`audit [SCENE] [--version N]` 重算指定场景或全部场景。退出码为 0（已入账或正常查询，包括领域拒投、旁路等已记账事件）、2（输入或前置条件拒绝）、3（数据库故障或忙）、4（审计差异）。
+`fixture NAME` 装入期初并列出请求，`fixture NAME --show` 仅打印夹具内容。自建场景用 `init --file SEED.json`。`reactor`、`gas`、`chp`、`run` 都提供 `step --file REQUEST.json` 和 `show SCENE [--version N]`，分别对应四种固定场景模式。`show` 默认展示当前快照及该拍回执；版本 0 的回执为 `null`。`audit [SCENE] [--version N]` 重算指定场景或全部场景；`audit --batch PLAN.json` 办理带额度的联合场景批量核签（见下节）。退出码为 0（已入账或正常查询，包括领域拒投、旁路等已记账事件；批量办理中额度用尽导致的待核也属正常回执）、2（输入或前置条件拒绝）、3（数据库故障或忙）、4（审计差异；批量回执中任一账发现不符）。
 
 ## 文件字段和精度
 
@@ -99,5 +99,30 @@ flowchart LR
 同一 SQLite 写事务负责整拍计算、分录、快照和回执。写事务中断后重新打开数据库，以原请求键重试。若事务已提交但响应丢失，重发会取回原回执。未知数据库模式版本或模型版本会被拒绝，重复初始化保留旧账。
 
 三组联合练习可手算核对。例如 `acid` 首拍 `W=8,L=6,Q=6`、存量转化 4 U，下一拍酸量为 4，丙批仓存仍为 4 kg。`media` 首拍柜气从 8 泄到 6，再取 4，期末为 104 kPa。`thermal` 复位拍甲烷比为 `11/16`，燃料为 22 MJ，回热 11 MJ，末温 `5/6`。下一拍领辅助热前的机组回热为 `19/4` MJ，领用 6 MJ 后末温为 `13/8`。
+
+### 批量联合复算（`audit --batch`）
+
+交班会上只来得及复算几拍时，可用批量方式在**同一次只读账库视图**内核对一组 `run` 联合场景。计划文件为严格 JSON（拒绝重复字段、布尔数量和浮点）：
+
+```json
+{"quota": 2, "items": [
+  {"scene": "A", "version": 2},
+  {"scene": "B", "version": 1},
+  {"scene": "C", "version": 1}]}
+```
+
+`quota` 是本班允许的**单拍联合复算**次数上限（0–100000）；`items` 给出场景名和各自截止版本，`version` 省略时取该场景当前版本；场景必须是联合（`run`）模式且不重复。命令 `python3 -B -m digestion_loop --db "$db" audit --batch plan.json` 输出回执；任一账发现不符时退出码为 4，计划或前置条件被拒时为 2。不带 `--batch` 的 `audit` 行为完全不变。
+
+办理原则固定为 `wave-signature-share:v1`（回执 `principle` 字段标明），不随名单顺序变化：
+
+1. **按拍层推进**：第 1 拍、第 2 拍……逐层办理；参与同拍共用的两份账都必须已各自核到拍前，下一拍的起点是本批自己重算并核对通过的拍后状态，绝不拿待核的拍后快照当起点。
+2. **同签合算**：同一拍内，把“拍前完整精确状态（分数按精确值）”与“影响该拍结算的规范化请求字段”（去掉 `scene/key/operation_id/expected_version` 信封）完全相同的待核拍划为一个签名组；每组只做一次 `model.advance` 联合复算，组内各账共用物料与能量结果。请求相同、实取体积相同都不能单独构成共用依据——例如冷罐 T=0 与暖罐 T=1 即使申请与实取都是 2 Sm³，原气组分、热值和发电仍不同（2 MJ 对 `5/2` MJ），签名不同就各算一次。
+3. **内容定序**：额度不足以办完整层时，优先办理组内账数多的合算组（一次复算推进最多的账），同数按签名键排序；计划名单顺序只决定回执中场景的排列。
+4. **各账按身份核对**：共用只省物理计算；每个成员仍用自己的场景身份重绑原气包号（`场景:raw:拍号`）及其在 `gas.raw`、`chp.fuel` 中的引用，逐项核对余额、分录、快照和回执，截止版本即当前版本时还核对物化状态。
+5. **额度与不符**：额度按合算组消耗；额度用尽后未办拍在该账回执中记 `status="pending_quota"`、`through` 为已核拍数、`next_tick` 为待核拍。已算出的组结果对组内全部成员生效，不因额度到顶而浪费。某账遇到不符时保留**首个**不符的 `tick` 与 `field`（路径与单次审计一致，如 `ledger.raw.id`），该账停在不符拍之前；同组其他账的核对与共用计算不受影响。
+
+回执关键字段：`computations`（本批实际联合复算次数）、`quota_remaining`、`groups`（每次复算的 `id/tick/members/shared/signature`）、`decisions`（额度为何花在这些拍上的逐次记录）、`scenes[]`（每账 `cutoff/through/handover/status/failure/next_tick/audited`，其中 `audited[].shared_with` 标明哪一拍用了同组已有计算）以及中文 `allocation_note`。
+
+合成演练的标准回归见 `tests/test_batch_audit.py`：A（冷罐两拍）与 B、C（暖罐各一拍，首拍发电 2 MJ 与 `5/2` MJ）在额度 2 下，一次暖签合算先核完 B、C、再一次核 A 首拍，B、C 交班而 A 缺第二拍；D、E 两拍暖罐账仅 E 期初酸量为 1，首拍酸衰减分别为 0 和 1 须分算，首拍后状态汇合，第二拍一次合算，额度 3 时两账均核完；在交班副本中把 E 第二拍原气分录包号改成 D 的包号、关库重开同额度重办后，D 仍交班，E 停在第二拍 `ledger.raw.id`、已核范围只到第一拍。
 
 后续可扩展方向为多罐分料、停留期分层队列、介质穿透曲线、冷凝液回收、联柜转供、机组部分负荷效率、外供热优先分配和分时电力兑现。
