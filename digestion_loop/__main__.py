@@ -4,7 +4,7 @@ import json
 import sqlite3
 import sys
 
-from . import audit, fixtures, inputs
+from . import audit, fixtures, incident_replay, inputs
 from .store import Store
 
 
@@ -21,6 +21,7 @@ def parser():
     inspection = actions.add_parser('audit')
     inspection.add_argument('scene', nargs='?')
     inspection.add_argument('--version', type=int)
+    actions.add_parser('replay').add_argument('--file', required=True)
     for mode in inputs.MODES:
         operations = actions.add_parser(mode).add_subparsers(dest='operation', required=True)
         operations.add_parser('step').add_argument('--file', required=True)
@@ -51,6 +52,8 @@ def execute(args):
                 results = [audit.check(store, scene, args.version) for scene in scenes]
                 result = {'ok': all(row['ok'] for row in results), 'scenes': results}
             return (0 if result['ok'] else 4), result
+        if args.action == 'replay':
+            return 0, incident_replay.replay(store, inputs.read(args.file))
         if args.operation == 'step':
             return 0, store.step(args.action, inputs.read(args.file))
         return 0, store.show(args.action, args.scene, args.version)

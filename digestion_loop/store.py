@@ -140,6 +140,9 @@ class Store:
                     scene TEXT NOT NULL, tick INTEGER NOT NULL, kind TEXT NOT NULL,
                     data TEXT NOT NULL, PRIMARY KEY(scene,tick,kind),
                     FOREIGN KEY(scene,tick) REFERENCES event(scene,tick))''')
+            self.db.execute('''CREATE TABLE incident_replay (
+                scene TEXT PRIMARY KEY REFERENCES scenario(scene),
+                source TEXT NOT NULL, cutoff INTEGER NOT NULL, detail TEXT NOT NULL)''')
             self.db.execute(f'PRAGMA user_version={SCHEMA_VERSION}')
 
     def scenario(self, scene):
@@ -152,21 +155,24 @@ class Store:
 
     def load(self, data):
         seed = inputs.seed(data)
-        scene, mode = seed['scene'], seed['mode']
         with self.transaction():
-            row = self.db.execute('SELECT * FROM scenario WHERE scene=?', (scene,)).fetchone()
-            if row is not None:
-                self.scenario(scene)
-                if row['seed'] != dump(seed):
-                    raise Rejected('seed_conflict')
-                return {'scene': scene, 'mode': mode, 'version': row['version']}
-            state = model.initial(seed)
-            self.db.execute('INSERT INTO scenario VALUES (?,?,?,?,0)',
-                            (scene, mode, dump(seed), model.MODEL_VERSION))
-            self.db.execute('INSERT INTO snapshot VALUES (?,0,?)', (scene, dump(state)))
-            for domain, value in state.items():
-                self.write_state(scene, domain, value)
-            return {'scene': scene, 'mode': mode, 'version': 0}
+            return self._load(seed)
+
+    def _load(self, seed):
+        scene, mode = seed['scene'], seed['mode']
+        row = self.db.execute('SELECT * FROM scenario WHERE scene=?', (scene,)).fetchone()
+        if row is not None:
+            self.scenario(scene)
+            if row['seed'] != dump(seed):
+                raise Rejected('seed_conflict')
+            return {'scene': scene, 'mode': mode, 'version': row['version']}
+        state = model.initial(seed)
+        self.db.execute('INSERT INTO scenario VALUES (?,?,?,?,0)',
+                        (scene, mode, dump(seed), model.MODEL_VERSION))
+        self.db.execute('INSERT INTO snapshot VALUES (?,0,?)', (scene, dump(state)))
+        for domain, value in state.items():
+            self.write_state(scene, domain, value)
+        return {'scene': scene, 'mode': mode, 'version': 0}
 
     def write_state(self, scene, domain, value):
         items = value.items() if domain in MULTI else [('', value)]
@@ -207,48 +213,51 @@ class Store:
 
     def step(self, mode, data):
         command = inputs.request(mode, data)
+        with self.transaction():
+            return self._step(mode, command)
+
+    def _step(self, mode, command):
         scene, tick = command['scene'], command['tick']
         canonical = dump(command)
-        with self.transaction():
-            row = self.scenario(scene)
-            if row['mode'] != mode:
-                raise Rejected('scene_mode_mismatch')
-            old = self.db.execute('SELECT command,receipt FROM event WHERE scene=? AND request_key=?',
-                                  (scene, command['key'])).fetchone()
-            if old is not None:
-                if old['command'] != canonical:
-                    raise Rejected('request_key_conflict')
-                return json.loads(old['receipt'])
-            if self.db.execute('SELECT 1 FROM event WHERE scene=? AND operation_id=?',
-                               (scene, command['operation_id'])).fetchone():
-                raise Rejected('operation_identity_conflict')
-            if command['expected_version'] != row['version']:
-                raise Rejected('version_conflict')
-            if tick != row['version'] + 1:
-                raise Rejected('tick_out_of_order')
-            self.db.execute('INSERT INTO event VALUES (?,?,?,?,?,NULL)',
-                            (scene, tick, command['key'], command['operation_id'], canonical))
-            before = self.materialized(scene, mode)
-            after, entries = model.advance(before, command)
-            for domains, kinds in ((('reactor', 'batches'), ('feed', 'raw')),
-                                   (('media', 'holder'), ('replace_filter', 'replace_dryer', 'gas')),
-                                   (('chp', 'aux'), ('chp', 'aux', 'heat'))):
-                for domain in domains:
-                    if domain in after:
-                        self.write_state(scene, domain, after[domain])
-                for kind in kinds:
-                    if kind in entries:
-                        table = ENTRY_TABLES[kind]
-                        self.db.execute(f'INSERT INTO {table} VALUES (?,?,?,?)',
-                                        (scene, tick, kind, dump(entries[kind])))
-                if domains == ('media', 'holder') and mode == 'run' and self.after_gas:
-                    self.after_gas()
-            self.db.execute('INSERT INTO snapshot VALUES (?,?,?)', (scene, tick, dump(after)))
-            receipt = self.receipt(mode, command, before, after, entries)
-            self.db.execute('UPDATE event SET receipt=? WHERE scene=? AND tick=?',
-                            (dump(receipt), scene, tick))
-            self.db.execute('UPDATE scenario SET version=? WHERE scene=?', (tick, scene))
-            return inputs.wire(receipt)
+        row = self.scenario(scene)
+        if row['mode'] != mode:
+            raise Rejected('scene_mode_mismatch')
+        old = self.db.execute('SELECT command,receipt FROM event WHERE scene=? AND request_key=?',
+                              (scene, command['key'])).fetchone()
+        if old is not None:
+            if old['command'] != canonical:
+                raise Rejected('request_key_conflict')
+            return json.loads(old['receipt'])
+        if self.db.execute('SELECT 1 FROM event WHERE scene=? AND operation_id=?',
+                           (scene, command['operation_id'])).fetchone():
+            raise Rejected('operation_identity_conflict')
+        if command['expected_version'] != row['version']:
+            raise Rejected('version_conflict')
+        if tick != row['version'] + 1:
+            raise Rejected('tick_out_of_order')
+        self.db.execute('INSERT INTO event VALUES (?,?,?,?,?,NULL)',
+                        (scene, tick, command['key'], command['operation_id'], canonical))
+        before = self.materialized(scene, mode)
+        after, entries = model.advance(before, command)
+        for domains, kinds in ((('reactor', 'batches'), ('feed', 'raw')),
+                               (('media', 'holder'), ('replace_filter', 'replace_dryer', 'gas')),
+                               (('chp', 'aux'), ('chp', 'aux', 'heat'))):
+            for domain in domains:
+                if domain in after:
+                    self.write_state(scene, domain, after[domain])
+            for kind in kinds:
+                if kind in entries:
+                    table = ENTRY_TABLES[kind]
+                    self.db.execute(f'INSERT INTO {table} VALUES (?,?,?,?)',
+                                    (scene, tick, kind, dump(entries[kind])))
+            if domains == ('media', 'holder') and mode == 'run' and self.after_gas:
+                self.after_gas()
+        self.db.execute('INSERT INTO snapshot VALUES (?,?,?)', (scene, tick, dump(after)))
+        receipt = self.receipt(mode, command, before, after, entries)
+        self.db.execute('UPDATE event SET receipt=? WHERE scene=? AND tick=?',
+                        (dump(receipt), scene, tick))
+        self.db.execute('UPDATE scenario SET version=? WHERE scene=?', (tick, scene))
+        return inputs.wire(receipt)
 
     def show(self, mode, scene, version=None):
         with self.transaction(write=False):
